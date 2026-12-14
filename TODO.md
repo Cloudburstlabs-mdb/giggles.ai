@@ -12,7 +12,6 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 ### Crawl quality
 
 - [ ] Detect near-duplicates. Deduplication compares exact bytes, so the same picture at two sizes survives (for example `chatgpt.jpg` / `chatgpt_1.jpg`). Add a perceptual hash (dHash) beside the SHA256.
-- [ ] Back off on HTTP 429. imgflip rate-limited 10 of 42 page fetches at 3 workers with a 1s delay. Honor `Retry-After` in `getWithRetry`, or slow the crawl per host.
 - [ ] Find working Know Your Meme start URLs. `/memes/subcultures/artificial-intelligence` returns 404. Its `/memes/subcultures/chatgpt` page works.
 - [ ] Clean `crawler/found-images/`. It still holds the 156 images from before the alt-text filter (about 85% off-topic). The filtered crawl is in `found-images/v2/`.
 - [ ] Optionally, have a vision model check images that have no alt text. Only worth it if alt-less sources are added, because the imgflip and Know Your Meme samples all had alt text.
@@ -38,6 +37,9 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 ## Done
 
 ### Crawl quality
+
+- [x] Back off on HTTP 429 (`crawler/internal/crawler/backoff.go`). imgflip rate-limited 10 of 42 page fetches, then blocked the crawler for 27 minutes (`Retry-After: 1619`) while it kept requesting pages. Now a 429, or a 503 with `Retry-After`, pauses every request to that host for the time asked (30s if no header). A pause longer than `-max-backoff` (default 2m) skips the host for the rest of the crawl without contacting it again. Covered by `TestParseRetryAfter`, `TestGetWithRetryWaitsForRetryAfter`, `TestGetWithRetrySkipsHostWhenWaitExceedsMaxBackoff`, `TestGetWithRetryAssumesDefaultWaitWithoutRetryAfter` and `TestStopInterruptsBackoff`.
+- [x] Stop re-requesting a missing robots.txt before every page (`fetchRobotsTxt`). A 4xx was never cached, so a host without robots.txt got an extra request per page. It is now cached as allow-all. The fetch also goes through `getWithRetry`, so it honors host backoff. Covered by `TestMissingRobotsTxtIsFetchedOncePerHost` and `TestRobotsTxtFetchRespectsHostBackoff`.
 
 - [x] Filter by AI signal in the alt text, not by meme domain (`crawler/internal/crawler/crawler.go`, `isMemeImage`). A hand review of 156 crawled images found about 16% were about AI: the domain rule accepted blank imgflip templates and memes on other topics, and "meme"/"deep" matched everything. Now an image needs an AI keyword or phrase in its URL path or alt text. The same crawl gave 102 of 102 on-topic. Covered by `TestIsMemeImage` and `TestExtractImagesKeepsAltText`.
 - [x] Add `-same-path` to keep the crawl on the start pages and their pagination (`isInScope`). Covered by `TestSamePathScopesLinksToStartPaths`.

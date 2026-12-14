@@ -60,7 +60,7 @@ Keep GUI logic DOM-free in `memeLogic.js` so it stays testable.
 - `internal/crawler/crawler.go` holds a worker pool: a `coordinator()` goroutine feeds a channel queue that N `worker()` goroutines consume.
   - Visited pages and seen images are each a set whose check-and-mark is atomic.
   - robots.txt is cached per domain (`canCrawl` / `fetchRobotsTxt`).
-  - `getWithRetry` retries a network error or 5xx once.
+  - `getWithRetry` retries a network error or 5xx once. A 429, or a 503 with `Retry-After`, pauses the whole host for the time the server asks (`backoff.go`). If that is longer than `-max-backoff`, the host is skipped for the rest of the crawl without sending more requests.
   - Response bodies are capped with `io.LimitReader`.
 - `isMemeImage(url, alt)` decides what gets downloaded, so it is the main precision knob. The `isNonContentAsset` check runs first and rejects site chrome (`/assets/`, sprites, placeholders). After that, an image needs an AI keyword or phrase (`aiKeywords` / `aiPhrases`) in its URL path (never the host) or its alt text. Being on a meme site doesn't qualify an image. Add regression cases to `TestIsMemeImage` when tuning it.
 - `meta.go`: every image saved locally is appended to `<local-dir>/.memes-meta.jsonl` with its alt text, page URL and image URL.
@@ -93,6 +93,7 @@ Staging lives in the cloudburstlabs portal at `https://web.cloudburstlabs.worker
 - **Never send to `c.queue` directly.** Use `enqueue()`. It shares `queueMu` with `closeQueue()`, because sending on a closed channel panics even inside a `select` that has a `default`.
 - Shutdown works through `Stop()`, which closes `done`. Workers, the coordinator and the retry backoff all select on `done`. `main.go` wires `Stop()` to `SIGINT`/`SIGTERM`. New blocking code must also select on `done`.
 - Don't put generic words ("meme", "deep", "machine") back into `aiKeywords`, and don't re-add a "known meme domain" accept rule. A sample review found only about 1 in 6 images from those rules was about AI.
+- Every request must go through `getWithRetry` so host backoff applies. Don't call `c.client` directly for page or image fetches.
 - Crawling and indexing are separate steps. Running only the crawler leaves the GUI stale, so prefer `scripts/crawl.sh`.
 - `-manifest-base-url` must match where the images are served:
   - `/crawler/found-images` when serving the repo root locally

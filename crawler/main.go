@@ -28,6 +28,7 @@ func main() {
 		localDir        = flag.String("local-dir", "found-images", "Local directory to save images")
 		insecure        = flag.Bool("insecure", false, "Skip TLS certificate verification (use only for testing)")
 		sameDomain      = flag.Bool("same-domain", false, "Only crawl links on the same domain(s) as the start URLs")
+		maxBackoff      = flag.Duration("max-backoff", 2*time.Minute, "Longest Retry-After wait to honor on a 429; a host asking for longer is skipped for the rest of the crawl")
 		samePath        = flag.Bool("same-path", false, "Only follow links at or below a start URL's path, e.g. a tag page's pagination")
 		allowedDomains  = flag.String("allowed-domains", "", "Comma-separated allow-list of domains to crawl (empty = any domain)")
 		dedupe          = flag.Bool("dedupe", false, "Run deduplication on found-images directory (exits after deduplication)")
@@ -118,6 +119,7 @@ func main() {
 		AllowedDomains:     allowedDomainsList,
 		SameDomain:         *sameDomain,
 		SamePath:           *samePath,
+		MaxBackoff:         *maxBackoff,
 	}
 
 	// Create and run crawler

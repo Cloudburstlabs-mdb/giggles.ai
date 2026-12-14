@@ -20,6 +20,8 @@ func newTestCrawler(userAgent string) *Crawler {
 		config:      Config{UserAgent: userAgent},
 		client:      &http.Client{Timeout: 5 * time.Second},
 		robotsCache: make(map[string]*robotstxt.RobotsData),
+		done:        make(chan struct{}),
+		queue:       make(chan string),
 	}
 }
 

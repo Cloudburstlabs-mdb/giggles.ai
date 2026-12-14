@@ -82,6 +82,7 @@ The crawler uses AWS SDK's default credential chain, which checks in this order:
 - `-user-agent`: User agent string (default: giggles-ai-crawler/1.0)
 - `-same-domain`: Only follow links on the same domain(s) as the start URLs (default: off — follows links anywhere)
 - `-same-path`: Only follow links at or below a start URL's path, e.g. a tag page's pagination (`/tag/ai?page=2`) but not `/tag/aiart` or the rest of the site (default: off)
+- `-max-backoff`: Longest wait to honor when a site answers HTTP 429 with `Retry-After` (default: 2m). The crawler pauses every request to that host for the time asked. A host that asks for longer is skipped for the rest of the crawl and isn't contacted again (default: 2m)
 - `-allowed-domains`: Comma-separated allow-list of domains to crawl, e.g. `reddit.com,imgur.com` (empty = any domain)
 - `-insecure`: Skip TLS certificate verification — testing only (default: off)
 - `-dedupe`: Deduplicate a directory of images and exit (see `-dedupe-dir`)
@@ -119,7 +120,7 @@ The crawler uses AWS SDK's default credential chain, which checks in this order:
   -workers 2 -delay 2s \
   -max-pages 40
 ```
-imgflip answers HTTP 429 when crawled with 3 workers at a 1s delay; slow down if the stats show errors.
+imgflip answers HTTP 429 when crawled too fast or too often (three crawls in an hour earned a 27-minute `Retry-After`). The crawler honors it; keep crawls slow and spaced out.
 
 ## How It Works
 

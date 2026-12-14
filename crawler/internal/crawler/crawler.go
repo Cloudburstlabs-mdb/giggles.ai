@@ -39,11 +39,12 @@ type Config struct {
 	StartURLs          []string // Multiple starting URLs
 	UserAgent          string
 	S3Client           *s3.Client
-	LocalDir           string   // Local directory to save images
-	InsecureSkipVerify bool     // Skip TLS certificate verification (use only for testing)
-	AllowedDomains     []string // If non-empty, only crawl links whose host is in this list
-	SameDomain         bool     // If true, restrict crawling to the domains of the start URLs
-	SamePath           bool     // If true, only follow links at or below a start URL's host and path
+	LocalDir           string        // Local directory to save images
+	InsecureSkipVerify bool          // Skip TLS certificate verification (use only for testing)
+	AllowedDomains     []string      // If non-empty, only crawl links whose host is in this list
+	SameDomain         bool          // If true, restrict crawling to the domains of the start URLs
+	SamePath           bool          // If true, only follow links at or below a start URL's host and path
+	MaxBackoff         time.Duration // Longest wait honored for a host's Retry-After; longer waits skip the host (0 = default)
 }
 
 // Stats holds crawler statistics
@@ -77,9 +78,11 @@ type Crawler struct {
 	domainsMu         sync.RWMutex
 	done              chan struct{} // Closed to signal a graceful stop
 	doneOnce          sync.Once
-	allowedDomains    map[string]bool // If non-empty, crawling is restricted to these hosts
-	pathScopes        []*url.URL      // With SamePath, the start URLs links must sit under
-	metaMu            sync.Mutex      // Serializes appends to the image metadata file
+	allowedDomains    map[string]bool      // If non-empty, crawling is restricted to these hosts
+	pathScopes        []*url.URL           // With SamePath, the start URLs links must sit under
+	metaMu            sync.Mutex           // Serializes appends to the image metadata file
+	backoffUntil      map[string]time.Time // Per host: no requests before this time (429 / Retry-After)
+	backoffMu         sync.Mutex
 }
 
 // New creates a new crawler instance
@@ -429,20 +432,22 @@ func (c *Crawler) canCrawl(urlStr string) bool {
 	return true
 }
 
-// fetchRobotsTxt fetches and parses robots.txt
+// fetchRobotsTxt fetches and parses robots.txt. It goes through getWithRetry,
+// so a host that asked us to back off isn't contacted. A 4xx (no robots.txt)
+// yields allow-all rules, which canCrawl caches so the host isn't asked again
+// for every page. nil means the fetch failed; canCrawl fails open and retries
+// on a later page.
 func (c *Crawler) fetchRobotsTxt(robotsURL string) *robotstxt.RobotsData {
-	req, err := http.NewRequest("GET", robotsURL, nil)
-	if err != nil {
-		return nil
-	}
-	req.Header.Set("User-Agent", c.config.UserAgent)
-
-	resp, err := c.client.Do(req)
+	resp, err := c.getWithRetry(robotsURL, map[string]string{"User-Agent": c.config.UserAgent})
 	if err != nil {
 		return nil
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode >= 400 && resp.StatusCode <= 499 {
+		robotsData, _ := robotstxt.FromStatusAndBytes(resp.StatusCode, nil)
+		return robotsData
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil
 	}
@@ -466,14 +471,20 @@ func (c *Crawler) fetchRobotsTxt(robotsURL string) *robotstxt.RobotsData {
 // from memegenerator.net); a single backed-off retry recovers most of them
 // without hammering the origin. The caller owns closing the response body.
 func (c *Crawler) getWithRetry(urlStr string, headers map[string]string) (*http.Response, error) {
+	host := requestHost(urlStr)
 	var lastErr error
+	transient := false
 	for attempt := 0; attempt < httpAttempts; attempt++ {
-		if attempt > 0 {
+		if transient {
 			select {
 			case <-time.After(retryBackoff):
 			case <-c.done:
 				return nil, fmt.Errorf("stopped before retry")
 			}
+		}
+		// Honor any pause the host asked for, ours or another worker's.
+		if err := c.waitForHost(host); err != nil {
+			return nil, err
 		}
 
 		req, err := http.NewRequest("GET", urlStr, nil)
@@ -486,12 +497,25 @@ func (c *Crawler) getWithRetry(urlStr string, headers map[string]string) (*http.
 
 		resp, err := c.client.Do(req)
 		if err != nil {
-			lastErr = err
+			lastErr, transient = err, true
+			continue
+		}
+		// 429 (and 503 that says when to come back) is the server asking us to
+		// slow down: pause the whole host for as long as it asks.
+		retryAfter, hasRetryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		if resp.StatusCode == http.StatusTooManyRequests ||
+			(resp.StatusCode == http.StatusServiceUnavailable && hasRetryAfter) {
+			resp.Body.Close()
+			if !hasRetryAfter {
+				retryAfter = defaultRetryAfter
+			}
+			c.backOffHost(host, retryAfter)
+			lastErr, transient = fmt.Errorf("rate limited: status %d", resp.StatusCode), false
 			continue
 		}
 		if resp.StatusCode >= 500 && resp.StatusCode <= 599 {
 			resp.Body.Close()
-			lastErr = fmt.Errorf("transient status: %d", resp.StatusCode)
+			lastErr, transient = fmt.Errorf("transient status: %d", resp.StatusCode), true
 			continue
 		}
 		return resp, nil
