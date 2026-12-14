@@ -547,7 +547,7 @@ func (c *Crawler) processPage(urlStr string, workerID int) error {
 	}
 
 	// Parse HTML (capped to guard against oversized responses)
-	doc, err := html.Parse(io.LimitReader(resp.Body, maxHTMLSize))
+	doc, err := parsePage(io.LimitReader(resp.Body, maxHTMLSize))
 	if err != nil {
 		return err
 	}
@@ -994,4 +994,11 @@ func (c *Crawler) extractDomain(urlStr string) string {
 	}
 
 	return host
+}
+
+// parsePage parses an HTML page with scripting disabled, so <noscript>
+// contents become elements. Lazy-loading pages often keep the only real
+// <img src> there, behind a data: placeholder.
+func parsePage(r io.Reader) (*html.Node, error) {
+	return html.ParseWithOptions(r, html.ParseOptionEnableScripting(false))
 }

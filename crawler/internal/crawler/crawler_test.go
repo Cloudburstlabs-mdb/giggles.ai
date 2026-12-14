@@ -244,6 +244,25 @@ func TestExtractImagesKeepsAltText(t *testing.T) {
 	}
 }
 
+// Lazy-loading WordPress pages put a placeholder in src and the real image in
+// a <noscript> fallback. The page parser must expose that fallback as elements.
+func TestParsePageExposesNoscriptImages(t *testing.T) {
+	c := &Crawler{}
+	base, _ := url.Parse("https://example.com/blog/ai-memes")
+	doc, err := parsePage(strings.NewReader(
+		`<img src="data:image/svg+xml,x" alt="ChatGPT memes">` +
+			`<noscript><img src="/up/ChatGPT-1.png" alt="ChatGPT memes"></noscript>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := c.extractImages(doc, base)
+	want := imageRef{URL: "https://example.com/up/ChatGPT-1.png", Alt: "ChatGPT memes"}
+	if !slices.Contains(got, want) {
+		t.Errorf("extractImages = %+v, want it to contain %+v", got, want)
+	}
+}
+
 func TestSamePathScopesLinksToStartPaths(t *testing.T) {
 	c, err := New(Config{
 		StartURLs: []string{"https://imgflip.com/tag/ai", "https://example.com/"},
