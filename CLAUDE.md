@@ -99,6 +99,7 @@ Staging lives in the cloudburstlabs portal at `https://web.cloudburstlabs.worker
   - `/crawler/found-images` when serving the repo root locally
   - `/giggles/img` on staging
 - **Never commit `gui/memes.local.json`.**
+- Any logo for the site must include the mascot cat in `brand/mascot-cat.jpg`; see `brand/README.md`.
 - `crawler/.gitignore` must ignore `/crawler`, anchored. An unanchored `crawler` pattern silently drops `internal/crawler/` from git. That happened once.
 - Rerunning `-dedupe` must stay idempotent. A DB record with the same filename is a no-op; see `TestProcessFilesIsIdempotent`.
 
