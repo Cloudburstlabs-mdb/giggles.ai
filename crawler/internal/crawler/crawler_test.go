@@ -59,6 +59,18 @@ func TestIsMemeImage(t *testing.T) {
 		{"deep learning phrase", "https://example.com/x.jpg", "when deep learning finally converges", true},
 		{"machine alone", "https://example.com/washing-machine.jpg", "", false},
 		{"alt match is case-insensitive", "https://example.com/x.jpg", "POV: ChatGPT wrote your essay", true},
+
+		// Adult content is rejected even when it is about AI. These alts come
+		// from a real crawl of knowyourmeme.com/memes/subcultures/midjourney.
+		{"adult: porn", "https://i.kym-cdn.com/photos/images/x/002/1.jpg", "AI Porn generation example and tweet.", false},
+		{"adult: nudes", "https://i.kym-cdn.com/photos/images/x/002/2.jpg", "Reverse AI Art Filter Nudes on TikTok.", false},
+		{"adult: bikini", "https://www.boredpanda.com/x.jpg", "Fashion model in a red bikini on grass, showcasing AI art fail", false},
+		{"adult: nsfw in path", "https://example.com/nsfw/ai-meme.jpg", "", false},
+		{"adult: undress app", "https://example.com/x.jpg", "AI undress apps are everywhere", false},
+		// Whole-token matching: place names and words that merely contain a
+		// blocked term are not adult content.
+		{"not adult: Sussex", "https://example.com/x.jpg", "AI forecasts the weather in Sussex", true},
+		{"not adult: analysis", "https://example.com/x.jpg", "ChatGPT analysis of my essay", true},
 	}
 
 	for _, tt := range tests {

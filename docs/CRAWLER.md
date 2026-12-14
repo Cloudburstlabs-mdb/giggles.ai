@@ -79,7 +79,7 @@ The crawler uses AWS SDK's default credential chain, which checks in this order:
 - `-workers`: Number of concurrent workers (default: 5)
 - `-delay`: Delay between requests (default: 2s)
 - `-max-pages`: Maximum number of pages to crawl (default: 100)
-- `-user-agent`: User agent string (default: giggles-ai-crawler/1.0)
+- `-user-agent`: User agent string (default: `giggles-ai-crawler/1.0 (+https://giggles.ai)`)
 - `-same-domain`: Only follow links on the same domain(s) as the start URLs (default: off — follows links anywhere)
 - `-same-path`: Only follow links at or below a start URL's path, e.g. a tag page's pagination (`/tag/ai?page=2`) but not `/tag/aiart` or the rest of the site (default: off)
 - `-max-backoff`: Longest wait to honor when a site answers HTTP 429 with `Retry-After` (default: 2m). The crawler pauses every request to that host for the time asked. A host that asks for longer is skipped for the rest of the crawl and isn't contacted again (default: 2m)
@@ -126,7 +126,7 @@ imgflip answers HTTP 429 when crawled too fast or too often (three crawls in an 
 
 1. **Robots.txt Check**: Before crawling any URL, the crawler fetches and parses robots.txt to ensure it's allowed
 2. **HTML Parsing**: Extracts image URLs and links from HTML pages
-3. **Image Filtering**: Keeps an image only if it has an image file extension (.jpg, .jpeg, .png, .gif, .webp), isn't site chrome (`/assets/`, sprites, placeholders), and has an AI keyword or phrase in its URL path **or its alt text** (`ai`, `chatgpt`, `llm`, "machine learning", ...). Ambiguous words ("deep", "machine", "meme") don't count alone, and being on a known meme site no longer qualifies an image by itself.
+3. **Image Filtering**: Keeps an image only if it has an image file extension (.jpg, .jpeg, .png, .gif, .webp), isn't site chrome (`/assets/`, sprites, placeholders), and has an AI keyword or phrase in its URL path **or its alt text** (`ai`, `chatgpt`, `llm`, "machine learning", ...). Ambiguous words ("deep", "machine", "meme") don't count alone, and being on a known meme site no longer qualifies an image by itself. Images whose alt text or path contains an adult-content term (porn, nude, nsfw, bikini, …) are rejected even when they are about AI.
 4. **Download**: Downloads images and validates they're actually images. Each image saved locally is recorded in `.memes-meta.jsonl` in the image directory, with its alt text, the page it was found on and its original URL. `-gen-manifest` uses that record for each meme's title and source.
 5. **S3 Upload**: Uploads images to S3 bucket under `memes/` prefix
 

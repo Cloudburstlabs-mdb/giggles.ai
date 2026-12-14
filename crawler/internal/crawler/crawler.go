@@ -758,7 +758,39 @@ func (c *Crawler) isMemeImage(imgURL, alt string) bool {
 	} else {
 		text += " " + lower
 	}
-	return hasAISignal(text)
+	tokens := tokenize(text)
+	if hasAdultTerm(tokens) {
+		return false
+	}
+	return hasAISignal(tokens)
+}
+
+// tokenize splits lowercased text into letter/digit runs.
+func tokenize(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// adultTerms reject an image even when it is about AI: the collection is
+// meant to be public. Whole-token matching keeps "Sussex" and "analysis" safe.
+var adultTerms = map[string]bool{
+	"porn": true, "porno": true, "pornography": true, "pornographic": true,
+	"nsfw": true, "xxx": true, "hentai": true, "onlyfans": true,
+	"nude": true, "nudes": true, "nudity": true, "naked": true, "topless": true,
+	"sex": true, "sexy": true, "sexual": true, "erotic": true, "fetish": true,
+	"lingerie": true, "bikini": true, "nipple": true, "nipples": true, "boobs": true,
+	"undress": true, "undressing": true, "deepnude": true,
+}
+
+// hasAdultTerm reports whether any token is an adult-content term.
+func hasAdultTerm(tokens []string) bool {
+	for _, t := range tokens {
+		if adultTerms[t] {
+			return true
+		}
+	}
+	return false
 }
 
 // aiKeywords match as whole tokens, so "ai" matches "ai-meme.jpg" but not
@@ -781,11 +813,8 @@ var aiPhrases = [][]string{
 	{"stable", "diffusion"},
 }
 
-// hasAISignal reports whether lowercased text contains an AI keyword or phrase.
-func hasAISignal(text string) bool {
-	tokens := strings.FieldsFunc(text, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
+// hasAISignal reports whether the tokens contain an AI keyword or phrase.
+func hasAISignal(tokens []string) bool {
 	for i, token := range tokens {
 		if aiKeywords[token] {
 			return true

@@ -167,7 +167,7 @@ Create an IAM user with this policy (minimum required permissions):
 - `-workers`: Number of concurrent workers (default: 5)
 - `-delay`: Delay between requests (default: 2s)
 - `-max-pages`: Maximum pages to crawl (default: 100)
-- `-user-agent`: User agent string (default: giggles-ai-crawler/1.0)
+- `-user-agent`: User agent string (default: `giggles-ai-crawler/1.0 (+https://giggles.ai)`)
 
 ### Example Commands
 

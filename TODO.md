@@ -16,6 +16,10 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 - [ ] Clean `crawler/found-images/`. It still holds the 156 images from before the alt-text filter (about 85% off-topic). The filtered crawl is in `found-images/v2/`.
 - [ ] Optionally, have a vision model check images that have no alt text. Only worth it if alt-less sources are added, because the imgflip and Know Your Meme samples all had alt text.
 
+- [ ] Publish a crawler info page at the URL in the User-Agent (`giggles-ai-crawler/1.0 (+https://giggles.ai)`). It should say what the crawler collects, how to block it (`User-agent: giggles-ai-crawler` in robots.txt), and how to request removal. giggles.ai doesn't resolve yet, so for now site owners who follow the link find nothing.
+- [ ] Catch adult images that have innocent alt text. The blocklist only reads alt text and URLs, so AI art showing nude-looking figures under alt like "surreal and distorted human figures" still gets in (at least one remains in `found-images/v5`: "AI-generated art with surreal and distorted human figures"). A vision-model check would catch these.
+- [ ] Recall gap: pages that are entirely AI memes but whose alt text doesn't say so (programmerhumor.io/ai-memes/: 3 of 27 pass). Consider trusting content images on an explicitly AI-themed start page, or checking with a vision model.
+
 ### Staging
 
 - [ ] Stop the GUI from probing `memes.local.json` on staging. Have `scripts/publish-staging.sh` set `window.GIGGLES_MANIFEST_URL` so the page makes one manifest fetch (§7.4).
@@ -37,6 +41,8 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 ## Done
 
 ### Crawl quality
+
+- [x] Block adult content (`adultTerms` in `crawler/internal/crawler/crawler.go`). Know Your Meme's Midjourney page brought in AI-porn and "nudes" images, and imgflip tags some memes `nsfw`. An adult term in the alt text or path now rejects the image, using whole-token matching so "Sussex" and "analysis" pass. The 4 matching images already on disk were deleted. Covered by the `adult:` / `not adult:` cases in `TestIsMemeImage`.
 
 - [x] Back off on HTTP 429 (`crawler/internal/crawler/backoff.go`). imgflip rate-limited 10 of 42 page fetches, then blocked the crawler for 27 minutes (`Retry-After: 1619`) while it kept requesting pages. Now a 429, or a 503 with `Retry-After`, pauses every request to that host for the time asked (30s if no header). A pause longer than `-max-backoff` (default 2m) skips the host for the rest of the crawl without contacting it again. Covered by `TestParseRetryAfter`, `TestGetWithRetryWaitsForRetryAfter`, `TestGetWithRetrySkipsHostWhenWaitExceedsMaxBackoff`, `TestGetWithRetryAssumesDefaultWaitWithoutRetryAfter` and `TestStopInterruptsBackoff`.
 - [x] Stop re-requesting a missing robots.txt before every page (`fetchRobotsTxt`). A 4xx was never cached, so a host without robots.txt got an extra request per page. It is now cached as allow-all. The fetch also goes through `getWithRetry`, so it honors host backoff. Covered by `TestMissingRobotsTxtIsFetchedOncePerHost` and `TestRobotsTxtFetchRespectsHostBackoff`.

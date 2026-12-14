@@ -24,7 +24,7 @@ func main() {
 		s3Region        = flag.String("s3-region", "us-east-1", "AWS region for S3 bucket")
 		startURLs       = flag.String("start-urls", "", "Comma-separated list of starting URLs to crawl from")
 		startURL        = flag.String("start-url", "", "Starting URL to crawl from (deprecated, use -start-urls)")
-		userAgent       = flag.String("user-agent", "giggles-ai-crawler/1.0", "User agent string")
+		userAgent       = flag.String("user-agent", "giggles-ai-crawler/1.0 (+https://giggles.ai)", "User-Agent sent with every request; identifies the crawler to site owners")
 		localDir        = flag.String("local-dir", "found-images", "Local directory to save images")
 		insecure        = flag.Bool("insecure", false, "Skip TLS certificate verification (use only for testing)")
 		sameDomain      = flag.Bool("same-domain", false, "Only crawl links on the same domain(s) as the start URLs")

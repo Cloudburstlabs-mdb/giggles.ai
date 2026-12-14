@@ -175,3 +175,21 @@ func TestRobotsTxtFetchRespectsHostBackoff(t *testing.T) {
 		t.Errorf("a backed-off host received %d requests, want 0", got)
 	}
 }
+
+// A site can address us by product token in robots.txt; the full User-Agent
+// (with version and contact URL) must still match that group.
+func TestRobotsGroupMatchesSignedUserAgent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			w.Write([]byte("User-agent: giggles-ai-crawler\nDisallow: /\n\nUser-agent: *\nAllow: /\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := newTestCrawler("giggles-ai-crawler/1.0 (+https://giggles.ai)")
+	if c.canCrawl(srv.URL + "/memes") {
+		t.Error("robots.txt disallows giggles-ai-crawler, but the signed User-Agent was allowed")
+	}
+}
