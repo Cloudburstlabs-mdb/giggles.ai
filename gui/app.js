@@ -11,23 +11,44 @@ import {
     paginate,
     getPaginationInfo,
     sourceLink,
+    manifestCandidates,
+    portalConfig,
+    authFailure,
 } from './memeLogic.js';
 
-// Where to load memes from.
-//
-// Precedence:
-//   1. window.GIGGLES_MANIFEST_URL — explicit override (e.g. an S3 URL). When
-//      set, ONLY this URL is used; no fallback.
-//   2. ./memes.local.json — the crawler-generated manifest (gitignored). Present
-//      when you've actually crawled images locally; preferred so you see them.
-//   3. ./memes.json — the committed, portable sample manifest, so a fresh
-//      checkout still renders something even before any crawl has run.
-const MANIFEST_URLS = window.GIGGLES_MANIFEST_URL
-    ? [window.GIGGLES_MANIFEST_URL]
-    : ['./memes.local.json', './memes.json'];
+// Read a <meta name="..."> value set by scripts/publish-staging.sh, or ''.
+function meta(name) {
+    return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? '';
+}
+
+// Where to load memes from. Precedence:
+//   1. window.GIGGLES_MANIFEST_URL, an explicit override (e.g. an S3 URL), alone.
+//   2. <meta name="giggles-manifest">, set on staging, alone: one fetch.
+//   3. ./memes.local.json (the gitignored local crawl), then ./memes.json (the
+//      committed sample), so a fresh checkout still renders something.
+const MANIFEST_URLS = manifestCandidates({
+    windowUrl: window.GIGGLES_MANIFEST_URL,
+    metaUrl: meta('giggles-manifest'),
+});
+
+// The portal's sign-in links when hosted behind it (staging), otherwise null.
+const PORTAL = portalConfig(
+    { authBase: meta('giggles-auth-base'), home: meta('giggles-home') },
+    window.location,
+);
+
+// A manifest request the portal refused: the session lapsed or the address is
+// not allowed. Not worth trying another candidate URL.
+class AuthError extends Error {
+    constructor(kind) {
+        super(kind);
+        this.kind = kind;
+    }
+}
 
 class MemeSearchApp {
-    constructor(manifestUrls = MANIFEST_URLS) {
+    constructor(manifestUrls = MANIFEST_URLS, portal = PORTAL) {
+        this.portal = portal;
         this.manifestUrls = Array.isArray(manifestUrls) ? manifestUrls : [manifestUrls];
         this.currentPage = 1;
         this.itemsPerPage = 12;
@@ -37,6 +58,7 @@ class MemeSearchApp {
         this.searchTerm = '';
 
         this.initializeElements();
+        this.renderPortalNav();
         this.attachEventListeners();
         this.loadInitialMemes();
     }
@@ -57,6 +79,22 @@ class MemeSearchApp {
         this.modalImage = document.getElementById('modalImage');
         this.modalSource = document.getElementById('modalSource');
         this.modalClose = document.querySelector('.modal-close');
+        this.portalNav = document.getElementById('portalNav');
+    }
+
+    // Portal home and sign-out links, shown only when hosted behind the portal.
+    renderPortalNav() {
+        if (!this.portal || !this.portalNav) return;
+        if (this.portal.home) this.portalNav.appendChild(this.link(this.portal.home, 'Portal'));
+        this.portalNav.appendChild(this.link(this.portal.logout, 'Sign out'));
+        this.portalNav.classList.remove('hidden');
+    }
+
+    link(href, label) {
+        const a = document.createElement('a');
+        a.href = href;
+        a.textContent = label;
+        return a;
     }
 
     attachEventListeners() {
@@ -103,11 +141,14 @@ class MemeSearchApp {
         for (const url of this.manifestUrls) {
             try {
                 const response = await fetch(url, { cache: 'no-cache' });
+                const auth = authFailure(response.status);
+                if (auth) throw new AuthError(auth);
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
                 }
                 return await response.json();
             } catch (error) {
+                if (error instanceof AuthError) throw error;
                 errors.push(`${url} (${error.message})`);
             }
         }
@@ -129,10 +170,14 @@ class MemeSearchApp {
             this.currentMemes = [];
             this.filteredMemes = [];
             this.renderMemes();
-            this.showError(
-                'Could not load memes. ' +
-                'Make sure a memes.json manifest is served here (see docs/GUI.md).'
-            );
+            if (error instanceof AuthError && this.portal) {
+                this.showAuthError(error.kind);
+            } else {
+                this.showError(
+                    'Could not load memes. ' +
+                    'Make sure a memes.json manifest is served here (see docs/GUI.md).'
+                );
+            }
             console.error('Error loading memes:', error);
         } finally {
             this.hideLoading();
@@ -194,6 +239,7 @@ class MemeSearchApp {
             missing.className = 'meme-image meme-image-missing';
             missing.textContent = 'Image not available';
             img.replaceWith(missing);
+            this.checkSession();
         }, { once: true });
 
         const info = document.createElement('div');
@@ -292,6 +338,33 @@ class MemeSearchApp {
     showError(message) {
         this.errorMessage.textContent = message;
         this.errorMessage.classList.remove('hidden');
+    }
+
+    // An image failed. Behind the portal that is usually a lapsed session
+    // (images are lazy-loaded long after the page), and an <img> cannot see the
+    // status, so ask once with a cheap request and offer sign-in if refused.
+    async checkSession() {
+        if (!this.portal || this.sessionChecked) return;
+        this.sessionChecked = true;
+        try {
+            const response = await fetch(this.manifestUrls[0], { method: 'HEAD', cache: 'no-store' });
+            const auth = authFailure(response.status);
+            if (auth) this.showAuthError(auth);
+            else this.sessionChecked = false; // a genuinely missing image; check again next time
+        } catch {
+            this.sessionChecked = false;
+        }
+    }
+
+    // The portal refused the manifest: offer the way back in (or out).
+    showAuthError(kind) {
+        const signedOut = kind === 'signed-out';
+        this.showError(signedOut
+            ? 'Your session has ended. '
+            : 'This account is not allowed to view giggles. ');
+        this.errorMessage.appendChild(signedOut
+            ? this.link(this.portal.login, 'Sign in again')
+            : this.link(this.portal.logout, 'Sign out'));
     }
 }
 

@@ -22,7 +22,8 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 
 ### Staging
 
-- [ ] Stop the GUI from probing `memes.local.json` on staging. Have `scripts/publish-staging.sh` set `window.GIGGLES_MANIFEST_URL` so the page makes one manifest fetch (§7.4).
+- [x] Stop the GUI from probing `memes.local.json` on staging. `scripts/publish-staging.sh` sets `<meta name="giggles-manifest">` (inline script is blocked by the portal's CSP), so the page makes one manifest fetch (§7.4).
+- [x] Work with the portal's sign-in: Portal / Sign out links, "session ended → sign in again" on a 401, "not allowed" on a 403, and a lapsed-session check when an image fails. Covered by the `manifestCandidates`, `portalConfig` and `authFailure` tests.
 - [ ] Verify that after Google sign-in the browser returns to `/giggles/`. This is portal code in cloudburstlabs `auth.tsx`; it needs a manual sign-in.
 - [ ] Verify that the portal's conditional `onlyIf` / 304 handling works against real R2, not only local R2.
 

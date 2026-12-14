@@ -84,8 +84,17 @@ for f in "$TMP/img"/*; do
   put "giggles/img/$name" "$f" "$(image_type "$name")"
 done
 
+# The portal's CSP forbids inline script, so the staging config rides in <meta>
+# tags (read by gui/app.js): one manifest fetch, and the portal's sign-in links.
+grep -q 'giggles:hosting-meta' "$REPO_ROOT/gui/index.html" \
+  || { echo "gui/index.html lost its giggles:hosting-meta marker" >&2; exit 1; }
+sed 's#^\( *\)<!-- giggles:hosting-meta.*#\1<meta name="giggles-manifest" content="./memes.json">\
+\1<meta name="giggles-auth-base" content="/auth">\
+\1<meta name="giggles-home" content="/portal">#' \
+  "$REPO_ROOT/gui/index.html" > "$TMP/index.html"
+
 echo ">> Uploading the GUI ..."
-put giggles/site/index.html  "$REPO_ROOT/gui/index.html"  "text/html; charset=utf-8"
+put giggles/site/index.html  "$TMP/index.html"            "text/html; charset=utf-8"
 put giggles/site/app.js      "$REPO_ROOT/gui/app.js"      "text/javascript; charset=utf-8"
 put giggles/site/memeLogic.js "$REPO_ROOT/gui/memeLogic.js" "text/javascript; charset=utf-8"
 put giggles/site/styles.css  "$REPO_ROOT/gui/styles.css"  "text/css; charset=utf-8"

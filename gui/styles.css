@@ -55,6 +55,35 @@ body {
     opacity: 0.95;
 }
 
+/* Portal links (staging only: shown when hosted behind the portal's sign-in) */
+.header {
+    position: relative;
+}
+
+.portal-nav {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    display: flex;
+    gap: 16px;
+    font-size: 0.9rem;
+}
+
+.portal-nav a {
+    color: var(--white);
+    opacity: 0.9;
+}
+
+.portal-nav a:hover,
+.portal-nav a:focus-visible {
+    opacity: 1;
+}
+
+.error-message a {
+    color: inherit;
+    font-weight: 600;
+}
+
 /* Search Section */
 .search-section {
     background: var(--white);
@@ -402,6 +431,12 @@ body {
 
     .header {
         padding: 20px 15px;
+    }
+
+    .portal-nav {
+        position: static;
+        justify-content: flex-end;
+        margin-bottom: 8px;
     }
 
     .title {

@@ -92,3 +92,52 @@ export function sourceLink(source) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     return { href: url.href, label: url.hostname.replace(/^www\./, '') };
 }
+
+// --- Hosting behind the cloudburstlabs portal's sign-in ---------------------
+//
+// On staging the portal serves this GUI at /giggles/ behind Google sign-in.
+// scripts/publish-staging.sh adds <meta> tags to the page it uploads, because
+// the portal's CSP forbids inline script (so no window.* config there):
+//   giggles-manifest   the one manifest URL to load (skips the local probe)
+//   giggles-auth-base  the portal's auth routes, e.g. /auth
+//   giggles-home       the portal's signed-in home, e.g. /portal
+// Locally none are present and the GUI behaves as before.
+
+// The manifest URLs to try, in order. An explicit URL (window override, then
+// the meta tag) is used alone; otherwise try the local crawl, then the sample.
+export function manifestCandidates({ windowUrl, metaUrl } = {}) {
+    for (const url of [windowUrl, metaUrl]) {
+        if (typeof url === 'string' && url.trim()) return [url.trim()];
+    }
+    return ['./memes.local.json', './memes.json'];
+}
+
+// A same-origin absolute path, or null. Config only ever points at the portal
+// that served the page; anything else (another origin, a scheme) is refused.
+function samePath(value) {
+    if (typeof value !== 'string') return null;
+    const v = value.trim();
+    if (!v.startsWith('/') || v.startsWith('//') || v.includes('\\')) return null;
+    return v;
+}
+
+// Links for the portal's auth flow, or null when the page is not hosted behind
+// it. Sign-in returns to the current page via the portal's ?next=.
+export function portalConfig({ authBase, home } = {}, { pathname, search } = {}) {
+    const base = samePath(authBase);
+    if (!base) return null;
+    const root = base.replace(/\/+$/, '');
+    return {
+        login: `${root}/login?next=${encodeURIComponent((pathname || '/') + (search || ''))}`,
+        logout: `${root}/logout`,
+        home: samePath(home),
+    };
+}
+
+// What an HTTP status from the portal means for a signed-in GUI: the session
+// lapsed (401), the address is not on the allowlist (403), or neither.
+export function authFailure(status) {
+    if (status === 401) return 'signed-out';
+    if (status === 403) return 'forbidden';
+    return null;
+}

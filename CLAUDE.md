@@ -75,8 +75,9 @@ Keep GUI logic DOM-free in `memeLogic.js` so it stays testable.
 - Cards are built with `createElement` and `.textContent`/`.src`, never `innerHTML`. Keep it that way, because manifest fields are crawled, untrusted data.
 - The manifest is loaded in this order:
   1. `window.GIGGLES_MANIFEST_URL`, an explicit override with no fallback
-  2. `memes.local.json`, generated and gitignored, with URLs tied to the serving layout
-  3. `memes.json`, committed sample data with `placehold.co` images, so a fresh checkout renders
+  2. `<meta name="giggles-manifest">`, set on staging, with no fallback
+  3. `memes.local.json`, generated and gitignored, with URLs tied to the serving layout
+  4. `memes.json`, committed sample data with `placehold.co` images, so a fresh checkout renders
 
 ### Staging
 
@@ -86,6 +87,7 @@ Staging lives in the cloudburstlabs portal at `https://web.cloudburstlabs.worker
   - Only images the portal will serve are indexed: a safe filename plus jpg/png/gif/webp.
   - The script runs wrangler from the cloudburstlabs checkout. That defaults to `../cloudburstlabs`; override it with `PORTAL_DIR`.
   - Publishing never needs a portal deploy.
+- **The GUI uses the portal's sign-in; it has no auth of its own.** The portal's CSP forbids inline script, so `publish-staging.sh` replaces the `<!-- giggles:hosting-meta -->` marker in `gui/index.html` with `<meta>` tags: `giggles-manifest` (one fetch, no local probe), `giggles-auth-base` (`/auth`) and `giggles-home` (`/portal`). With those present, `app.js` shows Portal / Sign out links, treats a 401/403 manifest as "session ended" / "not allowed" with a sign-in or sign-out link, and on an image failure sends one `HEAD` for the manifest to tell a lapsed session from a missing image. Locally there are no tags and none of this appears. Keep the marker: the script refuses to publish without it.
 - `worker/` exists only to send a 302 from `giggles.cloudburstlabs.workers.dev` to the portal route. **Never serve content from it**, because anything it served would sit outside the sign-in wall. Deploy: `cd worker && ../../cloudburstlabs/node_modules/.bin/wrangler deploy`.
 
 ## Gotchas

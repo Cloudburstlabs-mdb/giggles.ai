@@ -122,3 +122,55 @@ test('sourceLink: non-URLs and unsafe schemes are not links', () => {
     assert.equal(sourceLink('javascript:alert(1)'), null);
     assert.equal(sourceLink('data:text/html,hi'), null);
 });
+
+// --- Hosting behind the cloudburstlabs portal's sign-in ---------------------
+
+import { manifestCandidates, portalConfig, authFailure } from './memeLogic.js';
+
+test('manifestCandidates: an explicit window URL wins and is the only one', () => {
+    assert.deepEqual(manifestCandidates({ windowUrl: 'https://s3/x.json', metaUrl: './memes.json' }),
+        ['https://s3/x.json']);
+});
+
+test('manifestCandidates: a meta URL is the only one, with no local probe', () => {
+    assert.deepEqual(manifestCandidates({ metaUrl: './memes.json' }), ['./memes.json']);
+});
+
+test('manifestCandidates: with neither, falls back to local then sample', () => {
+    assert.deepEqual(manifestCandidates({}), ['./memes.local.json', './memes.json']);
+    assert.deepEqual(manifestCandidates({ metaUrl: '  ' }), ['./memes.local.json', './memes.json']);
+});
+
+test('portalConfig: null when the page is not hosted behind the portal', () => {
+    assert.equal(portalConfig({ authBase: '', home: '' }, { pathname: '/gui/', search: '' }), null);
+    assert.equal(portalConfig({}, { pathname: '/gui/', search: '' }), null);
+});
+
+test('portalConfig: builds sign-in (back to this page), sign-out and home links', () => {
+    assert.deepEqual(
+        portalConfig({ authBase: '/auth', home: '/portal' }, { pathname: '/giggles/', search: '?q=1' }),
+        {
+            login: '/auth/login?next=%2Fgiggles%2F%3Fq%3D1',
+            logout: '/auth/logout',
+            home: '/portal',
+        });
+});
+
+test('portalConfig: home is optional', () => {
+    assert.equal(
+        portalConfig({ authBase: '/auth' }, { pathname: '/giggles/', search: '' }).home, null);
+});
+
+test('portalConfig: refuses anything but a same-origin path', () => {
+    const here = { pathname: '/giggles/', search: '' };
+    for (const bad of ['https://evil.example/auth', '//evil.example/auth', 'javascript:alert(1)', 'auth']) {
+        assert.equal(portalConfig({ authBase: bad }, here), null, bad);
+        assert.equal(portalConfig({ authBase: '/auth', home: bad }, here).home, null, bad);
+    }
+});
+
+test('authFailure: 401 is signed-out, 403 is forbidden, anything else is not auth', () => {
+    assert.equal(authFailure(401), 'signed-out');
+    assert.equal(authFailure(403), 'forbidden');
+    for (const s of [200, 404, 500]) assert.equal(authFailure(s), null);
+});

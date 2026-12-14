@@ -50,6 +50,21 @@ loads:
 <script>window.GIGGLES_MANIFEST_URL = 'https://cdn.example.com/memes.json';</script>
 ```
 
+Where inline script is not allowed (staging, behind the cloudburstlabs portal's
+CSP), use a meta tag instead. `scripts/publish-staging.sh` writes these in place
+of the `<!-- giggles:hosting-meta -->` marker in `index.html`:
+
+```html
+<meta name="giggles-manifest" content="./memes.json">
+<meta name="giggles-auth-base" content="/auth">
+<meta name="giggles-home" content="/portal">
+```
+
+`giggles-auth-base` turns on the portal sign-in integration: Portal and Sign out
+links in the header, a "Sign in again" link (back to this page via
+`/auth/login?next=`) when the portal answers 401, and a "not allowed" notice on
+403. Only same-origin paths are accepted.
+
 The manifest is either a bare array or an object with a `memes` array; each
 entry has `id`, `url`, `title`, `source`, and `uploadedAt`:
 
