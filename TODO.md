@@ -1,13 +1,43 @@
 # TODO
 
-## Security
+Work tracker. Add new items under **Open**. Cite files, and lines when a fix is localized. When an item is finished, check it off and move it to **Done** with one line on what changed and which test covers it.
+
+## Open
+
+### Before a public launch (`docs/WORKER-HOSTING.md` §7.7)
+
+- [ ] Record per-meme source attribution. `crawler/manifest.go:62` hardcodes `Source: "crawler"`, and the crawler never records which page an image came from. Save the referring page URL when an image is downloaded (for example, a sidecar or the hash DB), emit it in the manifest, and show it as a link in the GUI card.
+- [ ] Write and publish a takedown process for scraped memes, and link to it from the GUI.
+- [ ] Move the `giggles.ai` zone to Cloudflare and give the GUI its own public Worker. Staging stays behind the portal.
+
+### Staging
+
+- [ ] Stop the GUI from probing `memes.local.json` on staging. Have `scripts/publish-staging.sh` set `window.GIGGLES_MANIFEST_URL` so the page makes one manifest fetch (§7.4).
+- [ ] Verify that after Google sign-in the browser returns to `/giggles/`. This is portal code in cloudburstlabs `auth.tsx`; it needs a manual sign-in.
+- [ ] Verify that the portal's conditional `onlyIf` / 304 handling works against real R2, not only local R2.
+
+### Docs
+
+- [ ] Bring `README.md` up to date:
+  - The roadmap lists "Image deduplication" as in progress, but it is done (`-dedupe`).
+  - The project tree omits `worker/`, `scripts/`, `manifest_test.go` and `memes.local.json`.
+  - The clone URL is a `your-username` placeholder.
+
+### Testing
+
+- [ ] Add DOM-level tests for `gui/app.js`: manifest fallback order, loading and error states, card construction. Only `memeLogic.js` is tested today.
+- [ ] `crawler/internal/s3` has no tests.
+
+## Done
+
+### Security
 
 - [x] Enable TLS verification by default in crawler HTTP client (`crawler/internal/crawler/crawler.go:91-92`). Add an opt-in `--insecure` CLI flag for testing instead of hardcoding `InsecureSkipVerify: true`.
 - [x] Cap response body reads with `io.LimitReader` to prevent memory exhaustion from oversized responses (`crawler/internal/crawler/crawler.go`). Caps added: 50MB images (`downloadImage`), 10MB HTML (`processPage`), 1MB `fetchRobotsTxt`.
 - [x] Escape `meme.url` in `createMemeCard` (`gui/app.js`). Card is now built imperatively via `document.createElement` with `.src`/`.textContent`, so no field can break out of the attribute context.
 - [x] Remove `LoadCredentialsFromFile` (`crawler/internal/s3/client.go`). It was dead code (never called) that called `os.Setenv` for arbitrary keys; the SDK default credential chain already reads `~/.aws/credentials`.
 
-## Bugs / Correctness
+### Bugs / Correctness
 
 - [x] Fix TOCTOU race condition on visited-URL check (`crawler/internal/crawler/crawler.go`). Check and set now happen in a single `Lock` critical section.
 - [x] Fix misleading S3 credential chain (`crawler/internal/s3/client.go`). Now uses `session.NewSessionWithOptions` with `SharedConfigEnable` and the SDK default credential chain.
@@ -21,15 +51,15 @@
 - [x] Fix dedupe self-destruct on re-run (`crawler/dedupe.go`). When `.hashdb.json` already recorded a file, a second `-dedupe` pass compared the file's current modtime against its own stored modtime; equal modtimes made `FileModTime.Before()` false and the file was removed as a "duplicate" of itself, so re-running dedupe deleted everything previously recorded (real data loss). Now a DB record matching the same filename is treated as a no-op. Covered by `TestProcessFilesIsIdempotent`.
 - [x] Fix send-on-closed-channel panic (`crawler/internal/crawler/crawler.go`). The coordinator could `close(c.queue)` while a worker was executing `select { case c.queue <- link: default: }` in `processPage` — a closed channel panics instead of taking the `default`. Sends now go through `enqueue`, which shares `queueMu` with `closeQueue` so a close can never race an in-flight send. Covered by `TestStopIsGraceful` under `-race`.
 
-## Feature Gaps
+### Feature Gaps
 
 - [x] Add domain scoping to the crawler. Added `-same-domain` (restrict to the start URLs' domains) and `-allowed-domains` (explicit comma-separated allow-list); discovered links are filtered via `isAllowedDomain` before enqueue. Empty list preserves the old "follow anywhere" behavior. Covered by `TestIsAllowedDomain` / `TestNewSameDomainBuildsAllowList`.
 - [x] Handle OS signals (`SIGINT`/`SIGTERM`) for graceful shutdown so workers can drain and stats are printed on interrupt. `main.go` installs a handler that calls `Crawler.Stop()`, which closes a `done` channel; workers and the coordinator select on it and exit cleanly, then `Run` returns and stats print as normal.
 - [x] Connect the GUI to real data. The GUI now fetches a `memes.json` manifest (default `./memes.json`, override via `window.GIGGLES_MANIFEST_URL`) instead of hardcoded mock data, with loading/error states. The crawler generates the manifest via `-gen-manifest` (`crawler/manifest.go`), optionally with an S3/CDN base URL. Pure data logic extracted to `gui/memeLogic.js`.
 
-## Testing
+### Testing
 
-### Crawler unit tests (`crawler/internal/crawler/`)
+#### Crawler unit tests (`crawler/internal/crawler/`)
 
 - [x] `isMemeImage`: returns true for keyword matches (`https://example.com/ai-meme.jpg`), meme domain matches (`https://imgur.com/photo.png`), and false for non-image extensions (`logo.svg`), URLs with no keywords (`https://example.com/photo.jpg`)
 - [x] `isMemeImage` (regression test for the tightened matching): `https://example.com/contains.jpg` returns **false** (no bare-substring `ai` match), `https://example.com/ai-meme.jpg` returns true (token match), and an image on a `.ai` host with no keyword in the path returns false
@@ -39,17 +69,17 @@
 - [x] `extractDomain`: strips port numbers, returns empty string for unparseable URLs
 - [x] `canCrawl`: respects a robots.txt that disallows the path, allows crawling when robots.txt returns 404, allows crawling when robots.txt has no matching rules (`integration_test.go`)
 
-### Deduplication unit tests (`crawler/`)
+#### Deduplication unit tests (`crawler/`)
 
 - [x] `CalculateHash`: two identical files produce the same SHA256 hash, two different files produce different hashes
 - [x] `ProcessFiles`: removes the newer duplicate when two files have the same content, keeps all files when no duplicates exist, writes a valid `.hashdb.json` after processing
 - [x] `LoadDatabase` / `SaveDatabase`: round-trips records through JSON correctly, `LoadDatabase` returns no error when the file doesn't exist yet
 
-### Crawler integration test
+#### Crawler integration test
 
 - [x] Stand up an `httptest.Server` serving a small HTML page with `<img>` and `<a>` tags, run the crawler against it with `InsecureSkipVerify: false`, and verify `Stats` fields (pages crawled, images found/downloaded) are correct (`integration_test.go`)
 
-### GUI tests (`gui/`)
+#### GUI tests (`gui/`)
 
 - [x] `escapeHtml`: escapes `<`, `>`, `&`, `"`, and `'` characters (`gui/memeLogic.test.js`)
 - [x] `filterMemes` / `sortMemes`: newest/oldest ordering, search filters by title and source, empty search returns all memes, sort doesn't mutate input (`gui/memeLogic.test.js`)

@@ -1,93 +1,104 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+giggles.ai collects and browses AI memes. Three independent pieces:
 
-## Project Overview
+- `crawler/`: a Go crawler that finds, downloads, dedupes and indexes meme images
+- `gui/`: a static vanilla-JS search UI that reads a JSON manifest
+- `worker/`: a redirect-only Cloudflare Worker for staging
 
-giggles.ai is a community-driven platform for collecting and browsing AI memes. It consists of two independent components: a Go web crawler that finds and downloads meme images, and a static web GUI for searching/viewing them.
+The root `index.html` + `style.css` is a separate landing page. Staging is served by a different repo (the cloudburstlabs portal); see [Staging](#staging).
 
-## Build & Run Commands
-
-### Crawler (Go)
-
-```bash
-# Build
-cd crawler && go build -o crawler .
-
-# Run with S3 upload
-./crawler -start-urls "url1,url2" -s3-bucket "bucket-name" -workers 5 -delay 2s -max-pages 100
-
-# Run with local-only storage (no S3)
-./crawler -start-urls "url1,url2" -local-dir "found-images"
-
-# Run deduplication on downloaded images (exits after dedupe)
-./crawler -dedupe -dedupe-dir "found-images"
-
-# Download dependencies
-go mod download
-```
-
-TLS certificate verification is on by default; pass `-insecure` only for testing. `-start-urls` (comma-separated) supersedes the deprecated `-start-url`. By default the crawler follows links to **any** domain; constrain it with `-same-domain` (stay on the start URLs' domains) or `-allowed-domains "a.com,b.com"`.
-
-### GUI (Static Frontend)
-
-No build process. Serve or open files directly:
-```bash
-open gui/index.html            # macOS
-python -m http.server 8000     # local dev server from project root
-```
-
-### Testing
-
-Run the Go test suite from the `crawler/` directory:
+## Commands
 
 ```bash
-cd crawler
-go test ./...              # all packages
-go test -race ./...        # with the race detector (recommended — the worker pool is concurrent)
-go test -run TestCanCrawl ./internal/crawler/   # a single test
+# Crawler (run from crawler/)
+go build -o crawler .
+./crawler -start-urls "a.com,b.com" -local-dir found-images -max-pages 100   # local only
+./crawler -start-urls "a.com" -s3-bucket NAME -workers 5 -delay 2s           # with S3 upload
+./crawler -dedupe -dedupe-dir found-images                                   # dedupe, then exit
+
+# Crawl + regenerate the GUI manifest in one step (run from repo root, forwards crawler flags)
+scripts/crawl.sh -start-urls "https://example.com" -max-pages 50
+
+# Regenerate the manifest only (run from crawler/)
+go run . -gen-manifest -manifest-dir found-images \
+  -manifest-out ../gui/memes.local.json -manifest-base-url /crawler/found-images
+
+# GUI: no build step. Serve from the repo root, then open http://localhost:8000/gui/
+python3 -m http.server 8000
 ```
 
-Coverage so far: unit tests for the pure crawler helpers (`isMemeImage`, `resolveURL`, `generateFilename`, `getUniqueFilePath`, `extractDomain`) in `internal/crawler/crawler_test.go`; `httptest`-based tests for `canCrawl` and an end-to-end crawl in `internal/crawler/integration_test.go`; and deduplicator tests in `dedupe_test.go`. The GUI (`gui/`) has no JS test harness yet — see `TODO.md`.
+Crawler flags worth knowing:
 
-> Note: `crawler/.gitignore` anchors the binary pattern as `/crawler`. An unanchored `crawler` pattern silently excludes the entire `internal/crawler/` source directory from git — do not reintroduce it.
+- TLS verification is on by default. Use `-insecure` only in tests.
+- `-start-urls` replaces the deprecated `-start-url`.
+- By default the crawler follows links to **any** domain. Constrain it with `-same-domain` or `-allowed-domains "a.com,b.com"`.
+
+## Testing
+
+```bash
+cd crawler && go test -race ./...                         # Go; always use -race (concurrent worker pool)
+cd crawler && go test -run TestCanCrawl ./internal/crawler/   # one test
+cd gui && npm test                                        # JS, Node's built-in runner, no deps
+```
+
+Where tests live:
+
+- `crawler/internal/crawler/crawler_test.go`: unit tests for the pure helpers
+- `crawler/internal/crawler/integration_test.go`: `httptest`-based crawls and the robots.txt tests
+- `crawler/dedupe_test.go` and `crawler/manifest_test.go`
+- `gui/memeLogic.test.js`
+
+Keep GUI logic DOM-free in `memeLogic.js` so it stays testable.
 
 ## Architecture
 
-### Two Independent Components
+### Crawler (`crawler/`)
 
-**Crawler** (`crawler/`) — Go application using a worker pool concurrency model:
-- `main.go` — CLI entry point, flag parsing, orchestration
-- `dedupe.go` — SHA256-based image deduplication with JSON hash database (`.hashdb.json`)
-- `internal/crawler/` — Core crawling logic: HTML parsing, robots.txt compliance, meme image detection heuristics, link extraction
-- `internal/s3/` — AWS S3 client wrapper for image uploads
-- A `coordinator()` goroutine feeds a channel-based task queue consumed by N `worker()` goroutines; `sync.RWMutex` guards the visited-URL set and `sync.WaitGroup` tracks completion
-- All queue sends go through `enqueue()`, which shares `queueMu` with `closeQueue()` so a close can never race an in-flight send (a closed channel panics rather than taking a `select` `default`). Do not send to `c.queue` directly
-- Graceful shutdown: `Stop()` closes a `done` channel that workers and the coordinator select on; `main.go` wires it to `SIGINT`/`SIGTERM` so stats still print on interrupt
-- Caches robots.txt per domain (`canCrawl` / `fetchRobotsTxt`)
-- `isMemeImage` decides what to download via filename-keyword + known-meme-domain heuristics — the central tuning point for crawl precision (its keyword matching has known false positives; see `TODO.md`)
+- `main.go` handles CLI flags and runs one of three modes: crawl, `-dedupe` or `-gen-manifest`.
+- `internal/crawler/crawler.go` holds a worker pool: a `coordinator()` goroutine feeds a channel queue that N `worker()` goroutines consume.
+  - Visited pages and seen images are each a set whose check-and-mark is atomic.
+  - robots.txt is cached per domain (`canCrawl` / `fetchRobotsTxt`).
+  - `getWithRetry` retries a network error or 5xx once.
+  - Response bodies are capped with `io.LimitReader`.
+- `isMemeImage` decides what gets downloaded, so it is the main precision knob. It matches keyword tokens against the URL path (never the host) and accepts images on known meme domains. The `isNonContentAsset` check runs first and rejects site chrome (`/assets/`, sprites, placeholders). Add regression cases to `TestIsMemeImage` when tuning it.
+- `dedupe.go` deletes duplicates by SHA256, tracked in `.hashdb.json`.
+- `manifest.go` writes the GUI manifest from a directory of images.
+- `internal/s3/` uploads through the AWS SDK's default credential chain: env vars `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and optionally `AWS_SESSION_TOKEN`, or `~/.aws/credentials`. The template is `credentials.example`.
 
-**GUI** (`gui/`) — Vanilla HTML/CSS/JS, no framework:
-- `app.js` — `MemeSearchApp` class (ES module): DOM wiring + fetches the meme manifest. Manifest precedence: `window.GIGGLES_MANIFEST_URL` (explicit override, no fallback) → `memes.local.json` (generated, gitignored) → `memes.json` (committed sample). Loaded with `<script type="module">`
-- `memeLogic.js` — pure, DOM-free filter/sort/paginate/escape helpers, unit-tested in `memeLogic.test.js` via Node's built-in runner (`cd gui && npm test`)
-- **Two manifests by design**: `gui/memes.json` is committed *portable sample data* (live `placehold.co` images, no serving-layout assumptions) so a fresh checkout renders. `gui/memes.local.json` is the *real, generated* manifest (gitignored — its URLs are tied to the serving layout). The GUI prefers the local one when present.
-- **Crawl + index in one step**: `scripts/crawl.sh -start-urls "..." [crawler flags]` crawls, then regenerates `gui/memes.local.json`. These are otherwise separate operations — running only the crawler leaves the GUI stale. To regenerate the index alone: `go run . -gen-manifest -manifest-dir found-images -manifest-out ../gui/memes.local.json -manifest-base-url /crawler/found-images` (see `manifest.go`). `-manifest-base-url` must match where images are served — `/crawler/found-images` is correct when serving the repo root.
-- `index.html` / `styles.css` — Responsive search interface with CSS custom properties for theming
+### GUI (`gui/`)
 
-**Landing Page** (root) — `index.html` + `style.css`, separate from the GUI
+- `app.js` defines the `MemeSearchApp` ES module, which wires the DOM and fetches the manifest.
+- `memeLogic.js` holds the pure filter/sort/paginate/escape helpers.
+- Cards are built with `createElement` and `.textContent`/`.src`, never `innerHTML`. Keep it that way, because manifest fields are crawled, untrusted data.
+- The manifest is loaded in this order:
+  1. `window.GIGGLES_MANIFEST_URL`, an explicit override with no fallback
+  2. `memes.local.json`, generated and gitignored, with URLs tied to the serving layout
+  3. `memes.json`, committed sample data with `placehold.co` images, so a fresh checkout renders
 
-### Key Dependencies (Crawler)
-- `github.com/aws/aws-sdk-go` — S3 integration
-- `github.com/temoto/robotstxt` — robots.txt parsing
-- `golang.org/x/net` — HTML tokenizer/parser
+### Staging
 
-### AWS Configuration
-Crawler reads credentials from environment variables: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` (default: us-east-1), `AWS_SESSION_TOKEN` (optional). See `crawler/credentials.example` for template.
+Staging lives in the cloudburstlabs portal at `https://web.cloudburstlabs.workers.dev/giggles/`, behind Google sign-in and an allowlist. Design notes are in `docs/WORKER-HOSTING.md` §7.
 
-## Known Issues & Planned Work
+- `scripts/publish-staging.sh` uploads to the `giggles-staging` R2 bucket: images first, then a manifest built for `/giggles/img`, then the GUI. Use `--local` to seed `wrangler dev` instead.
+  - Only images the portal will serve are indexed: a safe filename plus jpg/png/gif/webp.
+  - The script runs wrangler from the cloudburstlabs checkout. That defaults to `../cloudburstlabs`; override it with `PORTAL_DIR`.
+  - Publishing never needs a portal deploy.
+- `worker/` exists only to send a 302 from `giggles.cloudburstlabs.workers.dev` to the portal route. **Never serve content from it**, because anything it served would sit outside the sign-in wall. Deploy: `cd worker && ../../cloudburstlabs/node_modules/.bin/wrangler deploy`.
 
-`TODO.md` is the tracked, prioritized backlog (security, correctness, feature gaps, and the planned test suite). Consult it before starting work — several entries cite exact files and line numbers (e.g. the visited-URL TOCTOU race, unbounded response reads, unescaped `meme.url` in the GUI). When testing is added, the "Testing" section enumerates the specific cases expected per function.
+## Gotchas
 
-## Documentation
+- **Never send to `c.queue` directly.** Use `enqueue()`. It shares `queueMu` with `closeQueue()`, because sending on a closed channel panics even inside a `select` that has a `default`.
+- Shutdown works through `Stop()`, which closes `done`. Workers, the coordinator and the retry backoff all select on `done`. `main.go` wires `Stop()` to `SIGINT`/`SIGTERM`. New blocking code must also select on `done`.
+- Crawling and indexing are separate steps. Running only the crawler leaves the GUI stale, so prefer `scripts/crawl.sh`.
+- `-manifest-base-url` must match where the images are served:
+  - `/crawler/found-images` when serving the repo root locally
+  - `/giggles/img` on staging
+- **Never commit `gui/memes.local.json`.**
+- `crawler/.gitignore` must ignore `/crawler`, anchored. An unanchored `crawler` pattern silently drops `internal/crawler/` from git. That happened once.
+- Rerunning `-dedupe` must stay idempotent. A DB record with the same filename is a no-op; see `TestProcessFilesIsIdempotent`.
 
-Extensive docs live in `docs/` — setup, architecture, crawler usage, GUI guide, development, contributing guidelines, roadmap, and changelog.
+## References
+
+- `TODO.md`: the work tracker. Check its **Open** section before starting, and record new tasks there, not in this file.
+- `docs/`: setup, architecture, crawler, GUI, development, contributing, roadmap, changelog and `WORKER-HOSTING.md`.
