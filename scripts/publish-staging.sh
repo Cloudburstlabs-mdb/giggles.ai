@@ -16,6 +16,7 @@
 #   PORTAL_DIR       cloudburstlabs checkout   default: ../cloudburstlabs
 #   GIGGLES_BUCKET   R2 bucket name            default: giggles-staging
 #   IMAGES_DIR       images, absolute or relative to crawler/   default: found-images
+#   PUBLISH_JOBS     parallel image uploads                     default: 16
 #
 set -euo pipefail
 
@@ -78,11 +79,14 @@ echo ">> Indexing images for /giggles/img ..."
 # Images first and the manifest last, so a published manifest never lists an
 # image that is not there yet.
 echo ">> Uploading images ($MODE, bucket $BUCKET) ..."
-for f in "$TMP/img"/*; do
-  [[ -f "$f" ]] || continue
-  name="$(basename "$f")"
-  put "giggles/img/$name" "$f" "$(image_type "$name")"
-done
+# Each put is its own wrangler process (~2s of startup for one API call), so
+# run PUBLISH_JOBS of them at once. Any failure fails the script before the
+# manifest goes up.
+export PORTAL_DIR BUCKET MODE
+export -f put image_type
+find "$TMP/img" -maxdepth 1 -type f ! -name '.*' -print0 |
+  xargs -0 -n1 -P "${PUBLISH_JOBS:-16}" bash -c \
+    'name="$(basename "$1")"; put "giggles/img/$name" "$1" "$(image_type "$name")"' _
 
 # The portal's CSP forbids inline script, so the staging config rides in <meta>
 # tags (read by gui/app.js): one manifest fetch, and the portal's sign-in links.
