@@ -9,6 +9,7 @@ import {
     sortMemes,
     paginate,
     getPaginationInfo,
+    sourceLink,
 } from './memeLogic.js';
 
 function meme(id, title, source, dateStr) {
@@ -102,4 +103,22 @@ test('getPaginationInfo computes pages and button state', () => {
     assert.equal(empty.totalPages, 0);
     assert.equal(empty.hasNext, false);
     assert.equal(empty.label, 'Page 1 of 1');
+});
+
+test('sourceLink: a page URL becomes a link labeled with its host', () => {
+    assert.deepEqual(sourceLink('https://imgflip.com/tag/ai?page=2'), {
+        href: 'https://imgflip.com/tag/ai?page=2',
+        label: 'imgflip.com',
+    });
+    assert.deepEqual(sourceLink('https://www.knowyourmeme.com/memes/x'), {
+        href: 'https://www.knowyourmeme.com/memes/x',
+        label: 'knowyourmeme.com',
+    });
+});
+
+test('sourceLink: non-URLs and unsafe schemes are not links', () => {
+    assert.equal(sourceLink('crawler'), null);
+    assert.equal(sourceLink(''), null);
+    assert.equal(sourceLink('javascript:alert(1)'), null);
+    assert.equal(sourceLink('data:text/html,hi'), null);
 });

@@ -10,6 +10,7 @@ import {
     sortMemes,
     paginate,
     getPaginationInfo,
+    sourceLink,
 } from './memeLogic.js';
 
 // Where to load memes from.
@@ -204,7 +205,7 @@ class MemeSearchApp {
 
         const source = document.createElement('div');
         source.className = 'meme-source';
-        source.textContent = `Source: ${meme.source}`;
+        this.fillSource(source, meme.source);
 
         info.appendChild(title);
         info.appendChild(source);
@@ -214,10 +215,30 @@ class MemeSearchApp {
         return card;
     }
 
+    // Write "Source: …" into el, as a link to the page the meme was found on
+    // when the source is a web URL. The link opens in a new tab and doesn't
+    // also open the card's modal.
+    fillSource(el, source) {
+        el.replaceChildren('Source: ');
+        const link = sourceLink(source);
+        if (!link) {
+            el.append(source);
+            return;
+        }
+        const a = document.createElement('a');
+        a.href = link.href;
+        a.textContent = link.label;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.addEventListener('click', (e) => e.stopPropagation());
+        el.append(a);
+    }
+
     openModal(meme) {
         this.modalImage.src = meme.url;
         this.modalImage.alt = meme.title;
-        this.modalSource.textContent = `Source: ${meme.source} | ${meme.uploadedAt.toLocaleDateString()}`;
+        this.fillSource(this.modalSource, meme.source);
+        this.modalSource.append(` | ${meme.uploadedAt.toLocaleDateString()}`);
         this.imageModal.classList.remove('hidden');
         document.body.style.overflow = 'hidden'; // Prevent background scrolling
     }

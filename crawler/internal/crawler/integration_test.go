@@ -170,12 +170,14 @@ func TestCrawlerDownloadsEachImageOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 {
-		var names []string
-		for _, e := range entries {
-			names = append(names, e.Name())
+	var images []string
+	for _, e := range entries {
+		if e.Name() != MetaFile {
+			images = append(images, e.Name())
 		}
-		t.Errorf("expected exactly 1 file written, got %d: %v", len(entries), names)
+	}
+	if len(images) != 1 {
+		t.Errorf("expected exactly 1 image written, got %d: %v", len(images), images)
 	}
 }
 
@@ -260,5 +262,59 @@ func TestStopIsGraceful(t *testing.T) {
 		// Run returned -> graceful stop worked without panicking.
 	case <-time.After(5 * time.Second):
 		t.Fatal("crawler did not stop within 5s of Stop()")
+	}
+}
+
+func TestCrawlerRecordsImageMetadata(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", http.NotFound)
+	mux.HandleFunc("/i/b69yvx.jpg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("\xff\xd8\xff\xe0fake-jpeg-bytes"))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<html><body><img src="/i/b69yvx.jpg" alt="Greedy chatgpt data centres | image tagged in ai"></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	dir := t.TempDir()
+	c, err := New(Config{
+		Workers:   1,
+		MaxPages:  1,
+		StartURLs: []string{srv.URL + "/"},
+		UserAgent: "test-agent",
+		LocalDir:  dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	meta, err := LoadImageMeta(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ImageMeta{
+		File:  "b69yvx.jpg",
+		Alt:   "Greedy chatgpt data centres | image tagged in ai",
+		Page:  srv.URL + "/",
+		Image: srv.URL + "/i/b69yvx.jpg",
+	}
+	if got := meta["b69yvx.jpg"]; got != want {
+		t.Errorf("metadata = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadImageMetaMissingFileIsEmpty(t *testing.T) {
+	meta, err := LoadImageMeta(t.TempDir())
+	if err != nil {
+		t.Fatalf("a directory with no metadata yet should not be an error: %v", err)
+	}
+	if len(meta) != 0 {
+		t.Errorf("expected no metadata, got %v", meta)
 	}
 }

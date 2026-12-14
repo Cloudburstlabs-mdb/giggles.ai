@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,7 @@ type Config struct {
 	InsecureSkipVerify bool     // Skip TLS certificate verification (use only for testing)
 	AllowedDomains     []string // If non-empty, only crawl links whose host is in this list
 	SameDomain         bool     // If true, restrict crawling to the domains of the start URLs
+	SamePath           bool     // If true, only follow links at or below a start URL's host and path
 }
 
 // Stats holds crawler statistics
@@ -76,6 +78,8 @@ type Crawler struct {
 	done              chan struct{} // Closed to signal a graceful stop
 	doneOnce          sync.Once
 	allowedDomains    map[string]bool // If non-empty, crawling is restricted to these hosts
+	pathScopes        []*url.URL      // With SamePath, the start URLs links must sit under
+	metaMu            sync.Mutex      // Serializes appends to the image metadata file
 }
 
 // New creates a new crawler instance
@@ -144,6 +148,13 @@ func New(config Config) (*Crawler, error) {
 			c.allowedDomains[d] = true
 		}
 	}
+	if config.SamePath {
+		for _, startURL := range config.StartURLs {
+			if u, err := url.Parse(startURL); err == nil && u.Host != "" {
+				c.pathScopes = append(c.pathScopes, u)
+			}
+		}
+	}
 	if config.SameDomain {
 		for _, startURL := range config.StartURLs {
 			if domain := c.extractDomain(startURL); domain != "" {
@@ -162,6 +173,32 @@ func (c *Crawler) isAllowedDomain(urlStr string) bool {
 		return true
 	}
 	return c.allowedDomains[c.extractDomain(urlStr)]
+}
+
+// isInScope reports whether a discovered link may be enqueued: its domain must
+// be allowed and, with SamePath, it must sit at or below a start URL's path.
+// Pagination such as /tag/ai?page=2 stays in scope; /tag/aiart does not.
+func (c *Crawler) isInScope(urlStr string) bool {
+	if !c.isAllowedDomain(urlStr) {
+		return false
+	}
+	if len(c.pathScopes) == 0 {
+		return true
+	}
+	u, err := url.Parse(urlStr)
+	if err != nil {
+		return false
+	}
+	for _, scope := range c.pathScopes {
+		if !strings.EqualFold(u.Host, scope.Host) {
+			continue
+		}
+		prefix := strings.TrimRight(scope.Path, "/")
+		if prefix == "" || u.Path == prefix || strings.HasPrefix(u.Path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Run starts the crawler
@@ -497,13 +534,13 @@ func (c *Crawler) processPage(urlStr string, workerID int) error {
 	links := c.extractLinks(doc, baseURL)
 
 	// Process images
-	for _, imgURL := range images {
+	for _, img := range images {
 		c.statsMu.Lock()
 		c.stats.ImagesFound++
 		c.statsMu.Unlock()
 
-		if c.isMemeImage(imgURL) && c.markImageSeen(imgURL) {
-			c.downloadImage(imgURL, workerID)
+		if c.isMemeImage(img.URL, img.Alt) && c.markImageSeen(img.URL) {
+			c.downloadImage(img, urlStr, workerID)
 		}
 	}
 
@@ -532,7 +569,7 @@ func (c *Crawler) processPage(urlStr string, workerID int) error {
 					parsedLink, err := url.Parse(link)
 					if err == nil {
 						rootURL := fmt.Sprintf("%s://%s/", parsedLink.Scheme, parsedLink.Host)
-						if c.isAllowedDomain(rootURL) && c.enqueue(rootURL) {
+						if c.isInScope(rootURL) && c.enqueue(rootURL) {
 							log.Printf("[Worker %d] Added root URL of new domain to queue: %s", workerID, rootURL)
 						}
 					}
@@ -540,7 +577,7 @@ func (c *Crawler) processPage(urlStr string, workerID int) error {
 			}
 
 			// Add the link itself to the queue if it is in scope.
-			if c.isAllowedDomain(link) {
+			if c.isInScope(link) {
 				c.enqueue(link)
 			}
 		}
@@ -550,18 +587,30 @@ func (c *Crawler) processPage(urlStr string, workerID int) error {
 	return nil
 }
 
-// extractImages extracts image URLs from HTML
-func (c *Crawler) extractImages(doc *html.Node, baseURL *url.URL) []string {
-	var images []string
+// imageRef is an image found on a page, with the alt text that describes it.
+type imageRef struct {
+	URL string
+	Alt string
+}
+
+// extractImages extracts image URLs, with their alt text, from HTML
+func (c *Crawler) extractImages(doc *html.Node, baseURL *url.URL) []imageRef {
+	var images []imageRef
 	var f func(*html.Node)
 
 	f = func(n *html.Node) {
 		if n.Type == html.ElementNode && n.Data == "img" {
+			alt := ""
+			for _, attr := range n.Attr {
+				if attr.Key == "alt" {
+					alt = strings.TrimSpace(attr.Val)
+				}
+			}
 			for _, attr := range n.Attr {
 				if attr.Key == "src" || attr.Key == "data-src" {
 					imgURL := c.resolveURL(attr.Val, baseURL)
 					if imgURL != "" {
-						images = append(images, imgURL)
+						images = append(images, imageRef{URL: imgURL, Alt: alt})
 					}
 				}
 			}
@@ -648,7 +697,7 @@ func isNonContentAsset(lower string) bool {
 
 // isMemeImage checks if an image URL looks like it might be a meme
 // This is a simple heuristic - can be improved with ML or better filtering
-func (c *Crawler) isMemeImage(imgURL string) bool {
+func (c *Crawler) isMemeImage(imgURL, alt string) bool {
 	lower := strings.ToLower(imgURL)
 
 	// Check file extension
@@ -675,42 +724,54 @@ func (c *Crawler) isMemeImage(imgURL string) bool {
 		return false
 	}
 
-	// Accept images from known meme sites
-	memeDomains := []string{
-		"reddit.com", "imgur.com", "9gag.com", "knowyourmeme.com",
-		"memegenerator.net", "memecenter.com",
-	}
-	for _, domain := range memeDomains {
-		if strings.Contains(lower, domain) {
-			return true
-		}
-	}
-
-	// Keyword matching for AI memes. We match against whole tokens in the URL
-	// path (split on non-alphanumeric boundaries) rather than raw substrings,
-	// so short keywords like "ai" match "ai-meme.jpg" but not "contains.jpg".
-	// The host is excluded to avoid matching e.g. the ".ai" TLD on every image.
-	keywords := map[string]bool{
-		"meme": true, "ai": true, "artificial": true, "intelligence": true,
-		"chatgpt": true, "gpt": true, "dalle": true, "midjourney": true,
-		"stable": true, "diffusion": true, "robot": true, "machine": true,
-		"learning": true, "neural": true, "network": true, "deep": true,
-		"llm": true, "generative": true,
-	}
-
-	pathToScan := lower
+	// The collection is AI memes, so an image needs an AI signal in its URL
+	// path or its alt text. Being on a meme site is not enough: a sample of a
+	// real crawl found ~85% of such images were blank templates or memes about
+	// other topics. The host is excluded so the ".ai" TLD can't match.
+	text := strings.ToLower(alt)
 	if parsed, err := url.Parse(lower); err == nil {
-		pathToScan = parsed.Path + " " + parsed.RawQuery
+		text += " " + parsed.Path + " " + parsed.RawQuery
+	} else {
+		text += " " + lower
 	}
-	tokens := strings.FieldsFunc(pathToScan, func(r rune) bool {
+	return hasAISignal(text)
+}
+
+// aiKeywords match as whole tokens, so "ai" matches "ai-meme.jpg" but not
+// "contains.jpg". They are specific to AI on their own; generic words such as
+// "meme", "deep" or "machine" are not ("deep frying", "washing machine").
+var aiKeywords = map[string]bool{
+	"ai": true, "agi": true, "llm": true, "llms": true,
+	"chatgpt": true, "gpt": true, "openai": true, "chatbot": true, "chatbots": true,
+	"dalle": true, "midjourney": true, "generative": true,
+	"robot": true, "robots": true,
+}
+
+// aiPhrases match as consecutive tokens; their words are ambiguous alone.
+var aiPhrases = [][]string{
+	{"artificial", "intelligence"},
+	{"machine", "learning"},
+	{"deep", "learning"},
+	{"neural", "network"},
+	{"neural", "networks"},
+	{"stable", "diffusion"},
+}
+
+// hasAISignal reports whether lowercased text contains an AI keyword or phrase.
+func hasAISignal(text string) bool {
+	tokens := strings.FieldsFunc(text, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
-	for _, token := range tokens {
-		if keywords[token] {
+	for i, token := range tokens {
+		if aiKeywords[token] {
 			return true
 		}
+		for _, phrase := range aiPhrases {
+			if i+len(phrase) <= len(tokens) && slices.Equal(tokens[i:i+len(phrase)], phrase) {
+				return true
+			}
+		}
 	}
-
 	return false
 }
 
@@ -729,8 +790,11 @@ func (c *Crawler) markImageSeen(imgURL string) bool {
 	return true
 }
 
-// downloadImage downloads an image and optionally uploads to S3
-func (c *Crawler) downloadImage(imgURL string, workerID int) {
+// downloadImage downloads an image and optionally uploads to S3. A locally
+// saved image is recorded in the metadata file with its alt text and the page
+// it was found on.
+func (c *Crawler) downloadImage(img imageRef, pageURL string, workerID int) {
+	imgURL := img.URL
 	log.Printf("[Worker %d] Downloading image: %s", workerID, imgURL)
 
 	resp, err := c.getWithRetry(imgURL, map[string]string{
@@ -776,6 +840,17 @@ func (c *Crawler) downloadImage(imgURL string, workerID int) {
 			log.Printf("[Worker %d] Error saving image locally: %v", workerID, err)
 		} else {
 			log.Printf("[Worker %d] Successfully saved image locally: %s", workerID, filePath)
+			c.metaMu.Lock()
+			err = appendImageMeta(c.config.LocalDir, ImageMeta{
+				File:  filepath.Base(filePath),
+				Alt:   img.Alt,
+				Page:  pageURL,
+				Image: imgURL,
+			})
+			c.metaMu.Unlock()
+			if err != nil {
+				log.Printf("[Worker %d] Error recording image metadata: %v", workerID, err)
+			}
 		}
 	}
 

@@ -33,6 +33,7 @@ Crawler flags worth knowing:
 - TLS verification is on by default. Use `-insecure` only in tests.
 - `-start-urls` replaces the deprecated `-start-url`.
 - By default the crawler follows links to **any** domain. Constrain it with `-same-domain` or `-allowed-domains "a.com,b.com"`.
+- `-same-path` also keeps it at or below each start URL's path, e.g. an AI tag page plus its pagination. Combine it with `-same-domain` for precise crawls.
 
 ## Testing
 
@@ -61,9 +62,10 @@ Keep GUI logic DOM-free in `memeLogic.js` so it stays testable.
   - robots.txt is cached per domain (`canCrawl` / `fetchRobotsTxt`).
   - `getWithRetry` retries a network error or 5xx once.
   - Response bodies are capped with `io.LimitReader`.
-- `isMemeImage` decides what gets downloaded, so it is the main precision knob. It matches keyword tokens against the URL path (never the host) and accepts images on known meme domains. The `isNonContentAsset` check runs first and rejects site chrome (`/assets/`, sprites, placeholders). Add regression cases to `TestIsMemeImage` when tuning it.
+- `isMemeImage(url, alt)` decides what gets downloaded, so it is the main precision knob. The `isNonContentAsset` check runs first and rejects site chrome (`/assets/`, sprites, placeholders). After that, an image needs an AI keyword or phrase (`aiKeywords` / `aiPhrases`) in its URL path (never the host) or its alt text. Being on a meme site doesn't qualify an image. Add regression cases to `TestIsMemeImage` when tuning it.
+- `meta.go`: every image saved locally is appended to `<local-dir>/.memes-meta.jsonl` with its alt text, page URL and image URL.
 - `dedupe.go` deletes duplicates by SHA256, tracked in `.hashdb.json`.
-- `manifest.go` writes the GUI manifest from a directory of images.
+- `manifest.go` writes the GUI manifest from a directory of images. Titles come from the alt text (`titleFromAlt` strips imgflip's tag and "made w/" boilerplate), and sources from the page URL. Files without a metadata record fall back to the filename and `"crawler"`.
 - `internal/s3/` uploads through the AWS SDK's default credential chain: env vars `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and optionally `AWS_SESSION_TOKEN`, or `~/.aws/credentials`. The template is `credentials.example`.
 
 ### GUI (`gui/`)
@@ -90,6 +92,7 @@ Staging lives in the cloudburstlabs portal at `https://web.cloudburstlabs.worker
 
 - **Never send to `c.queue` directly.** Use `enqueue()`. It shares `queueMu` with `closeQueue()`, because sending on a closed channel panics even inside a `select` that has a `default`.
 - Shutdown works through `Stop()`, which closes `done`. Workers, the coordinator and the retry backoff all select on `done`. `main.go` wires `Stop()` to `SIGINT`/`SIGTERM`. New blocking code must also select on `done`.
+- Don't put generic words ("meme", "deep", "machine") back into `aiKeywords`, and don't re-add a "known meme domain" accept rule. A sample review found only about 1 in 6 images from those rules was about AI.
 - Crawling and indexing are separate steps. Running only the crawler leaves the GUI stale, so prefer `scripts/crawl.sh`.
 - `-manifest-base-url` must match where the images are served:
   - `/crawler/found-images` when serving the repo root locally

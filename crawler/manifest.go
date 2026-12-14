@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/giggles-ai/crawler/internal/crawler"
 )
 
 // ManifestEntry is one meme in the GUI manifest (memes.json).
@@ -40,6 +42,13 @@ func GenerateManifest(imageDir, outPath, baseURL string, now time.Time) (int, er
 		return 0, fmt.Errorf("failed to read image directory: %w", err)
 	}
 
+	// Titles and sources come from the crawl's metadata when it has a record
+	// for the file; otherwise from the filename and a generic source.
+	meta, err := crawler.LoadImageMeta(imageDir)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read image metadata: %w", err)
+	}
+
 	manifest := Manifest{GeneratedAt: now, Memes: []ManifestEntry{}}
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -55,11 +64,21 @@ func GenerateManifest(imageDir, outPath, baseURL string, now time.Time) (int, er
 			modTime = info.ModTime()
 		}
 
+		title, source := titleFromFilename(name), "crawler"
+		if m, ok := meta[name]; ok {
+			if t := titleFromAlt(m.Alt); t != "" {
+				title = t
+			}
+			if m.Page != "" {
+				source = m.Page
+			}
+		}
+
 		manifest.Memes = append(manifest.Memes, ManifestEntry{
 			ID:         name,
 			URL:        joinURL(baseURL, name),
-			Title:      titleFromFilename(name),
-			Source:     "crawler",
+			Title:      title,
+			Source:     source,
 			UploadedAt: modTime,
 		})
 	}
@@ -94,6 +113,30 @@ func titleFromFilename(name string) string {
 	title := strings.Join(fields, " ")
 	if title == "" {
 		return "Untitled"
+	}
+	return title
+}
+
+// maxTitleLen caps a title taken from alt text, in runes.
+const maxTitleLen = 140
+
+// titleFromAlt makes a display title from an image's alt text. imgflip's alt
+// is "title | caption | image tagged in a,b,c | made w/ Imgflip meme maker":
+// the tag list and maker credit are dropped, the caption is kept (it is what
+// people search for). Returns "" when nothing useful remains.
+func titleFromAlt(alt string) string {
+	var parts []string
+	for _, seg := range strings.Split(alt, "|") {
+		seg = strings.Join(strings.Fields(seg), " ")
+		lower := strings.ToLower(seg)
+		if seg == "" || strings.HasPrefix(lower, "image tagged in") || strings.HasPrefix(lower, "made w/") {
+			continue
+		}
+		parts = append(parts, seg)
+	}
+	title := strings.Join(parts, " | ")
+	if r := []rune(title); len(r) > maxTitleLen {
+		title = string(r[:maxTitleLen-1]) + "…"
 	}
 	return title
 }

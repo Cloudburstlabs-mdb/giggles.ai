@@ -81,6 +81,7 @@ The crawler uses AWS SDK's default credential chain, which checks in this order:
 - `-max-pages`: Maximum number of pages to crawl (default: 100)
 - `-user-agent`: User agent string (default: giggles-ai-crawler/1.0)
 - `-same-domain`: Only follow links on the same domain(s) as the start URLs (default: off — follows links anywhere)
+- `-same-path`: Only follow links at or below a start URL's path, e.g. a tag page's pagination (`/tag/ai?page=2`) but not `/tag/aiart` or the rest of the site (default: off)
 - `-allowed-domains`: Comma-separated allow-list of domains to crawl, e.g. `reddit.com,imgur.com` (empty = any domain)
 - `-insecure`: Skip TLS certificate verification — testing only (default: off)
 - `-dedupe`: Deduplicate a directory of images and exit (see `-dedupe-dir`)
@@ -111,15 +112,21 @@ The crawler uses AWS SDK's default credential chain, which checks in this order:
   -max-pages 50
 ```
 
+**Crawl only AI tag pages and their pagination (most precise):**
+```bash
+./crawler -start-urls "https://imgflip.com/tag/ai,https://imgflip.com/tag/chatgpt" \
+  -same-domain -same-path \
+  -workers 2 -delay 2s \
+  -max-pages 40
+```
+imgflip answers HTTP 429 when crawled with 3 workers at a 1s delay; slow down if the stats show errors.
+
 ## How It Works
 
 1. **Robots.txt Check**: Before crawling any URL, the crawler fetches and parses robots.txt to ensure it's allowed
 2. **HTML Parsing**: Extracts image URLs and links from HTML pages
-3. **Image Filtering**: Filters images based on:
-   - File extensions (.jpg, .jpeg, .png, .gif, .webp)
-   - Keywords related to AI memes
-   - Known meme domains
-4. **Download**: Downloads images and validates they're actually images
+3. **Image Filtering**: Keeps an image only if it has an image file extension (.jpg, .jpeg, .png, .gif, .webp), isn't site chrome (`/assets/`, sprites, placeholders), and has an AI keyword or phrase in its URL path **or its alt text** (`ai`, `chatgpt`, `llm`, "machine learning", ...). Ambiguous words ("deep", "machine", "meme") don't count alone, and being on a known meme site no longer qualifies an image by itself.
+4. **Download**: Downloads images and validates they're actually images. Each image saved locally is recorded in `.memes-meta.jsonl` in the image directory, with its alt text, the page it was found on and its original URL. `-gen-manifest` uses that record for each meme's title and source.
 5. **S3 Upload**: Uploads images to S3 bucket under `memes/` prefix
 
 ## Output

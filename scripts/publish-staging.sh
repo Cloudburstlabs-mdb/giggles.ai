@@ -64,6 +64,11 @@ for f in "$IMAGES_DIR"/*; do
   fi
 done
 
+# Bring the crawl's metadata (alt-text titles, source pages) so the manifest
+# can use it. It is a dotfile, so the upload loop below never sends it.
+META=.memes-meta.jsonl
+[[ -f "$IMAGES_DIR/$META" ]] && cp "$IMAGES_DIR/$META" "$TMP/img/"
+
 echo ">> Indexing images for /giggles/img ..."
 (cd "$REPO_ROOT/crawler" && go run . -gen-manifest \
   -manifest-dir "$TMP/img" \

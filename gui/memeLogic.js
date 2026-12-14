@@ -77,3 +77,18 @@ export function getPaginationInfo(total, page, perPage) {
         label: `Page ${page} of ${totalPages || 1}`,
     };
 }
+
+// Turn a meme's source into a link when it is a web page URL (the page the
+// crawler found the image on). Returns { href, label } with the host as the
+// label, or null for anything else, including non-http(s) schemes such as
+// javascript: that must never become an href.
+export function sourceLink(source) {
+    let url;
+    try {
+        url = new URL(source);
+    } catch {
+        return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return { href: url.href, label: url.hostname.replace(/^www\./, '') };
+}

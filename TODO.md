@@ -6,9 +6,16 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 
 ### Before a public launch (`docs/WORKER-HOSTING.md` §7.7)
 
-- [ ] Record per-meme source attribution. `crawler/manifest.go:62` hardcodes `Source: "crawler"`, and the crawler never records which page an image came from. Save the referring page URL when an image is downloaded (for example, a sidecar or the hash DB), emit it in the manifest, and show it as a link in the GUI card.
 - [ ] Write and publish a takedown process for scraped memes, and link to it from the GUI.
 - [ ] Move the `giggles.ai` zone to Cloudflare and give the GUI its own public Worker. Staging stays behind the portal.
+
+### Crawl quality
+
+- [ ] Detect near-duplicates. Deduplication compares exact bytes, so the same picture at two sizes survives (for example `chatgpt.jpg` / `chatgpt_1.jpg`). Add a perceptual hash (dHash) beside the SHA256.
+- [ ] Back off on HTTP 429. imgflip rate-limited 10 of 42 page fetches at 3 workers with a 1s delay. Honor `Retry-After` in `getWithRetry`, or slow the crawl per host.
+- [ ] Find working Know Your Meme start URLs. `/memes/subcultures/artificial-intelligence` returns 404. Its `/memes/subcultures/chatgpt` page works.
+- [ ] Clean `crawler/found-images/`. It still holds the 156 images from before the alt-text filter (about 85% off-topic). The filtered crawl is in `found-images/v2/`.
+- [ ] Optionally, have a vision model check images that have no alt text. Only worth it if alt-less sources are added, because the imgflip and Know Your Meme samples all had alt text.
 
 ### Staging
 
@@ -29,6 +36,12 @@ Work tracker. Add new items under **Open**. Cite files, and lines when a fix is 
 - [ ] `crawler/internal/s3` has no tests.
 
 ## Done
+
+### Crawl quality
+
+- [x] Filter by AI signal in the alt text, not by meme domain (`crawler/internal/crawler/crawler.go`, `isMemeImage`). A hand review of 156 crawled images found about 16% were about AI: the domain rule accepted blank imgflip templates and memes on other topics, and "meme"/"deep" matched everything. Now an image needs an AI keyword or phrase in its URL path or alt text. The same crawl gave 102 of 102 on-topic. Covered by `TestIsMemeImage` and `TestExtractImagesKeepsAltText`.
+- [x] Add `-same-path` to keep the crawl on the start pages and their pagination (`isInScope`). Covered by `TestSamePathScopesLinksToStartPaths`.
+- [x] Record per-meme source attribution. The crawler writes `.memes-meta.jsonl` (alt text, page, image URL). The manifest uses the alt text as the title and the page as the source, and the GUI shows the source as a link (`sourceLink` in `memeLogic.js`). `publish-staging.sh` carries the metadata into the staging manifest. Covered by `TestCrawlerRecordsImageMetadata`, `TestGenerateManifestUsesImageMeta`, `TestTitleFromAlt` and the `sourceLink` tests.
 
 ### Security
 
